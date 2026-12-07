@@ -523,6 +523,42 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+func TestNoSizeCapOnlyFreeSpace(t *testing.T) {
+	e := newEnv(t)
+	e.start(nil)
+	const size = 13 * gib
+	e.engine.set(video(map[string]any{"formats": []any{map[string]any{
+		"format_id": "1", "vcodec": "vp9", "acodec": "opus", "height": 2160.0, "filesize": float64(size),
+	}}}), nil)
+	args := map[string]any{"url": "https://www.youtube.com/watch?v=abc123"}
+	within := func() any {
+		t.Helper()
+		out, isErr := e.call("get_media_info", args)
+		if isErr {
+			t.Fatal(out)
+		}
+		return out["presets"].([]any)[0].(map[string]any)["within_limit"]
+	}
+	if out, _ := e.call("get_status", map[string]any{}); out["max_task_bytes"] != nil {
+		t.Fatal(out)
+	}
+	// One byte short of twice the size plus the 1 GiB reserve.
+	e.free.Store(2*size + gib - 1)
+	if within() != false {
+		t.Fatal("should not fit")
+	}
+	if out, isErr := e.call("start_download", args); !isErr || errCode(out) != "insufficient_space" {
+		t.Fatal(out)
+	}
+	e.free.Store(2*size + gib)
+	if within() != true {
+		t.Fatal("should fit")
+	}
+	if out, isErr := e.call("start_download", args); isErr {
+		t.Fatal(out)
+	}
+}
+
 func TestAbortWhenDownloadExceedsLimit(t *testing.T) {
 	e := newEnv(t)
 	e.engine.info = video(map[string]any{"formats": []any{}}) // unknown size: only the runtime check applies

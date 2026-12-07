@@ -80,10 +80,12 @@ must not be used to calculate download progress.
 
 ## Limits and safety
 
-- Per job size cap (`max_task_bytes`), checked against the estimate before
-  queueing and against the bytes actually written while downloading.
+- No per job size cap by default (`max_task_bytes: 0`); free space decides. Set
+  a value to cap jobs, checked against the estimate before queueing and against
+  the bytes actually written while downloading.
 - Free space reserve (`min_free_bytes`), checked before queueing and every
-  2 s during a download.
+  2 s during a download. Queueing needs twice the estimated size above the
+  reserve, because merging streams briefly keeps both copies.
 - Only public http(s) URLs (no credentials, no private/loopback addresses
   unless `allow_private_addresses`). yt-dlp itself follows redirects and
   fetches further URLs; set `allow_generic_extractor: false` or

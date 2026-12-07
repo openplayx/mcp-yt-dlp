@@ -730,7 +730,7 @@ func (m *Manager) progressFunc(j *Job) engine.ProgressFunc {
 		for _, n := range perFile {
 			total += n
 		}
-		if total > m.limits.MaxTaskBytes {
+		if m.limits.MaxTaskBytes > 0 && total > m.limits.MaxTaskBytes {
 			return &engine.Abort{Code: "too_large", Message: fmt.Sprintf(
 				"Stopped after %d bytes: above the per-download limit of %d bytes.", total, m.limits.MaxTaskBytes)}
 		}

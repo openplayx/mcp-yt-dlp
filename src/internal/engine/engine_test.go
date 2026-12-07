@@ -108,10 +108,17 @@ func TestArgs(t *testing.T) {
 		}
 	}
 	dl := y.DownloadArgs(DownloadSpec{URL: "https://x/v", Preset: "audio", Subtitles: []string{"en", "zh-Hans"}, Home: "/h", Temp: "/t"})
-	for _, want := range []string{"--extract-audio", "m4a", "--write-subs", "en,zh-Hans", "srt", "home:/h", "temp:/t", "ba/b", "--max-filesize"} {
+	for _, want := range []string{"--extract-audio", "m4a", "--write-subs", "en,zh-Hans", "srt", "home:/h", "temp:/t", "ba/b"} {
 		if !slices.Contains(dl, want) {
 			t.Errorf("download args lack %s: %v", want, dl)
 		}
+	}
+	if slices.Contains(dl, "--max-filesize") {
+		t.Error("no cap is set by default")
+	}
+	y.cfg.Limits.MaxTaskBytes = 1 << 20
+	if dl := y.DownloadArgs(DownloadSpec{URL: "https://x/v", Preset: "best"}); !slices.Contains(dl, "--max-filesize") {
+		t.Error("cap not passed to yt-dlp")
 	}
 }
 

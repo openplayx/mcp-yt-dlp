@@ -38,7 +38,7 @@ type Limits struct {
 	MaxConcurrentDownloads int `json:"max_concurrent_downloads"`
 	// Jobs waiting or running at once; further start_download calls fail.
 	MaxActiveJobs int `json:"max_active_jobs"`
-	// Per job, all streams and subtitles together.
+	// Per job, all streams and subtitles together. 0: no cap, only free space counts.
 	MaxTaskBytes int64 `json:"max_task_bytes"`
 	// Never let downloads push free space on download_root below this.
 	MinFreeBytes         int64   `json:"min_free_bytes"`
@@ -84,7 +84,7 @@ func Default() Config {
 		Limits: Limits{
 			MaxConcurrentDownloads: 1,
 			MaxActiveJobs:          10,
-			MaxTaskBytes:           4 * GiB,
+			MaxTaskBytes:           0,
 			MinFreeBytes:           8 * GiB,
 			MaxDurationSeconds:     4 * 3600,
 			InfoTimeoutSeconds:     45,
@@ -113,7 +113,7 @@ func (c *Config) Validate() error {
 	l := c.Limits
 	check(l.MaxConcurrentDownloads >= 1 && l.MaxConcurrentDownloads <= 8, "limits.max_concurrent_downloads must be 1-8")
 	check(l.MaxActiveJobs >= 1 && l.MaxActiveJobs <= 200, "limits.max_active_jobs must be 1-200")
-	check(l.MaxTaskBytes >= 1<<20, "limits.max_task_bytes must be >= 1 MiB")
+	check(l.MaxTaskBytes == 0 || l.MaxTaskBytes >= 1<<20, "limits.max_task_bytes must be 0 (no cap) or >= 1 MiB")
 	check(l.MinFreeBytes >= 0, "limits.min_free_bytes must be >= 0")
 	check(l.MaxDurationSeconds >= 1, "limits.max_duration_seconds must be >= 1")
 	check(l.InfoTimeoutSeconds > 0 && l.InfoTimeoutSeconds <= 55, "limits.info_timeout_seconds must be in (0, 55]")

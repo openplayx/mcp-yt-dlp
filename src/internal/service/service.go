@@ -62,8 +62,27 @@ func (s *Service) probe(ctx context.Context, url string) (media.Info, *apierr.Er
 	return nil, apierr.ExtractionFailed(engine.CleanMessage(err.Error(), 400))
 }
 
+// Merging streams writes the output before the parts are deleted, so a
+// download briefly needs its size twice.
+const spaceFactor = 2
+
+// maxBytes is the largest download that fits now: free space above the
+// reserve, and the per-job cap when one is set.
+func (s *Service) maxBytes() int64 {
+	l := s.Config.Limits
+	n := max(0, s.Jobs.FreeBytes()-l.MinFreeBytes) / spaceFactor
+	if l.MaxTaskBytes > 0 {
+		n = min(n, l.MaxTaskBytes)
+	}
+	return n
+}
+
 func (s *Service) Status() *ojson.Object {
 	l := s.Config.Limits
+	var maxTask any // null: no cap
+	if l.MaxTaskBytes > 0 {
+		maxTask = l.MaxTaskBytes
+	}
 	presets := []any{}
 	for _, p := range media.Presets {
 		presets = append(presets, ojson.New("preset", p.Key, "label", p.Label))
@@ -74,7 +93,7 @@ func (s *Service) Status() *ojson.Object {
 		"yt_dlp_version", s.Engine.Version(),
 		"free_bytes", s.Jobs.FreeBytes(),
 		"reserve_bytes", l.MinFreeBytes,
-		"max_task_bytes", l.MaxTaskBytes,
+		"max_task_bytes", maxTask,
 		"max_duration_seconds", l.MaxDurationSeconds,
 		"max_concurrent_downloads", l.MaxConcurrentDownloads,
 		"jobs", s.Jobs.Counts(),
@@ -92,7 +111,7 @@ func (s *Service) Info(ctx context.Context, url string) (*ojson.Object, *apierr.
 	if aerr != nil {
 		return nil, aerr
 	}
-	return media.Summarize(info, s.Config.Limits.MaxTaskBytes), nil
+	return media.Summarize(info, s.maxBytes()), nil
 }
 
 func strPtr(v any) *string {
@@ -142,11 +161,11 @@ func (s *Service) Start(ctx context.Context, principal, url, preset string, subt
 	est, hasEst := media.EstimateBytes(info, p)
 	var estPtr *int64
 	if hasEst {
-		if est > l.MaxTaskBytes {
+		if l.MaxTaskBytes > 0 && est > l.MaxTaskBytes {
 			return nil, apierr.TooLarge(est, l.MaxTaskBytes)
 		}
-		if free-est < l.MinFreeBytes {
-			return nil, apierr.InsufficientSpace(free, est+l.MinFreeBytes)
+		if needed := est*spaceFactor + l.MinFreeBytes; free < needed {
+			return nil, apierr.InsufficientSpace(free, needed)
 		}
 		estPtr = &est
 	}

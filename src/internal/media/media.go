@@ -256,7 +256,7 @@ func optInt(n int64, ok bool) any {
 }
 
 // Summarize is the get_media_info result.
-func Summarize(info Info, maxTaskBytes int64) *ojson.Object {
+func Summarize(info Info, maxBytes int64) *ojson.Object {
 	const maxEntries = 25
 	kind, _ := Str(info, "_type")
 	if kind == "" {
@@ -317,7 +317,7 @@ func Summarize(info Info, maxTaskBytes int64) *ojson.Object {
 		est, ok := EstimateBytes(info, p)
 		var within any
 		if ok {
-			within = est <= maxTaskBytes
+			within = est <= maxBytes
 		}
 		presets = append(presets, ojson.New(
 			"preset", p.Key, "label", p.Label,

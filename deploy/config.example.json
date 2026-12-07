@@ -13,7 +13,7 @@
   "limits": {
     "max_concurrent_downloads": 1,
     "max_active_jobs": 10,
-    "max_task_bytes": 4294967296,
+    "max_task_bytes": 0,
     "min_free_bytes": 10737418240,
     "max_duration_seconds": 14400,
     "info_timeout_seconds": 45,

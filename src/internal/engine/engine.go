@@ -181,8 +181,10 @@ func (y *YtDlp) DownloadArgs(spec DownloadSpec) []string {
 		"-o", Outtmpl, "-P", "home:"+spec.Home, "-P", "temp:"+spec.Temp,
 		// Belt and braces: playlists are rejected before queueing.
 		"--playlist-items", "1",
-		"--max-filesize", strconv.FormatInt(y.cfg.Limits.MaxTaskBytes, 10),
 	)
+	if limit := y.cfg.Limits.MaxTaskBytes; limit > 0 {
+		args = append(args, "--max-filesize", strconv.FormatInt(limit, 10))
+	}
 	if p.AudioOnly {
 		args = append(args, "--extract-audio", "--audio-format", "m4a")
 	}
