@@ -113,10 +113,10 @@ func (f *fakeEngine) Download(ctx context.Context, spec engine.DownloadSpec, pro
 			}
 		}
 	}
-	out := filepath.Join(spec.Home, "Youtube", "A video [abc123].mp4")
+	out := filepath.Join(spec.Home, "Youtube", spec.Preset, spec.JobID, "A video [abc123].mp4")
 	_ = os.MkdirAll(filepath.Dir(out), 0o755)
 	_ = os.WriteFile(out, bytes.Repeat([]byte("v"), int(done)), 0o644)
-	sub := filepath.Join(spec.Home, "Youtube", "A video [abc123].en.srt")
+	sub := filepath.Join(spec.Home, "Youtube", spec.Preset, spec.JobID, "A video [abc123].en.srt")
 	_ = os.WriteFile(sub, []byte("1\n"), 0o644)
 	return engine.Collect([]string{out}, spec.Home), nil
 }
@@ -428,8 +428,8 @@ func TestDownloadLifecycle(t *testing.T) {
 	for _, f := range job["files"].([]any) {
 		paths = append(paths, f.(map[string]any)["path"].(string))
 	}
-	if !slices.Equal(paths, []string{"Youtube/A video [abc123].en.srt", "Youtube/A video [abc123].mp4"}) &&
-		!slices.Equal(paths, []string{"Youtube/A video [abc123].mp4", "Youtube/A video [abc123].en.srt"}) {
+	if !slices.Equal(paths, []string{"Youtube/720p/" + id + "/A video [abc123].en.srt", "Youtube/720p/" + id + "/A video [abc123].mp4"}) &&
+		!slices.Equal(paths, []string{"Youtube/720p/" + id + "/A video [abc123].mp4", "Youtube/720p/" + id + "/A video [abc123].en.srt"}) {
 		t.Fatal(paths)
 	}
 	p := job["progress"].(map[string]any)
@@ -603,4 +603,67 @@ func TestRateLimit(t *testing.T) {
 	if r := e.post(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"}, readToken); r.StatusCode != 200 {
 		t.Fatal("budgets are per token")
 	}
+}
+
+func TestDownloadIdentityAndQualityIsolation(t *testing.T) {
+	e := newEnv(t)
+	e.engine.gate = make(chan struct{})
+	e.start(nil)
+	start := func(link, preset string, subtitles []string) (string, bool) {
+		t.Helper()
+		if subtitles == nil {
+			subtitles = []string{}
+		}
+		out, bad := e.call("start_download", map[string]any{"url": link, "preset": preset, "subtitles": subtitles})
+		if bad {
+			t.Fatal(out)
+		}
+		return out["job"].(map[string]any)["job_id"].(string), out["created"].(bool)
+	}
+	id, created := start("https://youtu.be/abc123?si=first", "720p", nil)
+	if !created {
+		t.Fatal("first request not created")
+	}
+	// Concurrent aliases must all resolve to the same active job.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, created := start("https://www.youtube.com/watch?v=abc123&si=second", "720p", nil)
+			if created || got != id {
+				t.Errorf("alias created duplicate: %s", got)
+			}
+		}()
+	}
+	wg.Wait()
+	best, created := start("https://youtu.be/abc123", "best", nil)
+	if !created || best == id {
+		t.Fatal("quality upgrade reused 720p")
+	}
+	close(e.engine.gate)
+	lowJob, bestJob := e.waitState(id), e.waitState(best)
+	lowPath := lowJob["files"].([]any)[0].(map[string]any)["path"].(string)
+	bestPath := bestJob["files"].([]any)[0].(map[string]any)["path"].(string)
+	if lowPath == bestPath {
+		t.Fatal("quality outputs collided")
+	}
+	again, created := start("https://youtu.be/abc123?si=third", "best", nil)
+	if created || again != best {
+		t.Fatal("completed output not reused")
+	}
+	// Missing outputs must be downloaded again.
+	if err := os.Remove(filepath.Join(e.dir, "dl", bestPath)); err != nil {
+		t.Fatal(err)
+	}
+	again, created = start("https://youtu.be/abc123", "best", nil)
+	if !created || again == best {
+		t.Fatal("missing output reused")
+	}
+	e.waitState(again)
+	sub, created := start("https://youtu.be/abc123", "best", []string{"en"})
+	if !created || sub == again {
+		t.Fatal("subtitle request lost")
+	}
+	e.waitState(sub)
 }

@@ -201,3 +201,5 @@ distribute any media, and it is not affiliated with yt-dlp or any site.
 
 [MIT](LICENSE). yt-dlp is a separate program under The Unlicense; ffmpeg and
 deno in the Docker image keep their own licenses.
+
+Downloads now use `<extractor>/<preset>/<job_id>/<title> [<id>].<ext>` so quality upgrades and retries cannot silently reuse another job's output. Duplicate requests for the same canonical video, preset and subtitle set return `created: false` with the existing active or completed job. Completed jobs are reused only while all recorded files remain present with their recorded sizes. Legacy files and job records remain accessible, but legacy output paths are not reused because their quality cannot be established.

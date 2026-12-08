@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -481,12 +482,47 @@ func (m *Manager) Counts() *ojson.Object {
 	return o
 }
 
-// FindActive returns the view of a queued/running job for url and preset.
-func (m *Manager) FindActive(url, preset string) *ojson.Object {
+// reusable checks completed outputs before returning an existing job. Legacy
+// paths did not distinguish quality and cannot prove which preset was saved.
+func (m *Manager) reusable(j *Job) bool {
+	if isActive(j.State) {
+		return !j.cancelSet
+	}
+	if j.State != "completed" || len(j.Files) == 0 {
+		return false
+	}
+	root, err := os.OpenRoot(m.Root)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	for _, f := range j.Files {
+		parts := strings.Split(f.Path, "/")
+		if len(parts) != 4 || parts[1] != j.Preset || parts[2] != j.ID {
+			return false
+		}
+		st, err := root.Stat(f.Path)
+		if err != nil || !st.Mode().IsRegular() || st.Size() != f.Bytes {
+			return false
+		}
+	}
+	return true
+}
+
+// FindReusable avoids applying new-download space limits to an existing job.
+// Submit repeats the lookup under its insertion lock to cover concurrent calls.
+func (m *Manager) FindReusable(url, preset string, subtitles []string) *ojson.Object {
+	subtitles = slices.Clone(subtitles)
+	slices.Sort(subtitles)
+	subtitles = slices.Compact(subtitles)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.findReusable(url, preset, subtitles)
+}
+
+func (m *Manager) findReusable(url, preset string, subtitles []string) *ojson.Object {
 	for _, j := range m.sorted() {
-		if isActive(j.State) && j.URL == url && j.Preset == preset {
+		if j.URL == url && j.Preset == preset && slices.Equal(j.Subtitles, subtitles) && m.reusable(j) {
 			return j.View()
 		}
 	}
@@ -509,8 +545,16 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-func (m *Manager) Submit(s Submission) (*ojson.Object, *apierr.Error) {
+func (m *Manager) Submit(s Submission) (*ojson.Object, bool, *apierr.Error) {
+	// Normalize subtitle sets so order does not affect task identity.
+	s.Subtitles = slices.Clone(s.Subtitles)
+	slices.Sort(s.Subtitles)
+	s.Subtitles = slices.Compact(s.Subtitles)
 	m.mu.Lock()
+	if view := m.findReusable(s.URL, s.Preset, s.Subtitles); view != nil {
+		m.mu.Unlock()
+		return view, false, nil
+	}
 	active := 0
 	for _, j := range m.jobs {
 		if isActive(j.State) {
@@ -519,7 +563,7 @@ func (m *Manager) Submit(s Submission) (*ojson.Object, *apierr.Error) {
 	}
 	if active >= m.limits.MaxActiveJobs {
 		m.mu.Unlock()
-		return nil, apierr.QueueFull(m.limits.MaxActiveJobs)
+		return nil, false, apierr.QueueFull(m.limits.MaxActiveJobs)
 	}
 	j := &Job{
 		ID: newID(), Principal: s.Principal, URL: s.URL, Preset: s.Preset, Subtitles: s.Subtitles,
@@ -534,7 +578,7 @@ func (m *Manager) Submit(s Submission) (*ojson.Object, *apierr.Error) {
 	view := j.View()
 	m.mu.Unlock()
 	m.log.Info("job queued", "id", j.ID, "extractor", ptrOrNil(s.Extractor), "preset", s.Preset)
-	return view, nil
+	return view, true, nil
 }
 
 func (m *Manager) Cancel(id string) (*ojson.Object, *apierr.Error) {
@@ -584,8 +628,10 @@ func (m *Manager) Remove(id string, deleteFiles bool) (*ojson.Object, *apierr.Er
 			}
 			freed += st.Size()
 			deleted = append(deleted, f.Path)
-			if parent := filepath.Dir(path); parent != m.Root {
-				_ = os.Remove(parent) // only succeeds when empty
+			for parent := filepath.Dir(path); engine.Under(m.Root, parent) && parent != m.Root; parent = filepath.Dir(parent) {
+				if os.Remove(parent) != nil {
+					break
+				} // only removes empty directories
 			}
 		}
 	}
@@ -649,7 +695,7 @@ func (m *Manager) worker() {
 
 func (m *Manager) download(j *Job) {
 	temp := filepath.Join(m.Root, Incomplete, j.ID)
-	spec := engine.DownloadSpec{URL: j.URL, Preset: j.Preset, Subtitles: j.Subtitles, Home: m.Root, Temp: temp}
+	spec := engine.DownloadSpec{URL: j.URL, Preset: j.Preset, JobID: j.ID, Subtitles: j.Subtitles, Home: m.Root, Temp: temp}
 	state, files := "failed", []File{}
 	var jerr *JobError
 	paths, err := m.safeDownload(j, spec)

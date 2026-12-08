@@ -122,6 +122,33 @@ func TestArgs(t *testing.T) {
 	}
 }
 
+// A quality upgrade and a retry must never hit an existing lower-quality
+// or damaged output under yt-dlp's --no-overwrites behavior.
+func TestDownloadOutputIsolation(t *testing.T) {
+	y := &YtDlp{cfg: config.Default()}
+	outputs := map[string]bool{}
+	for _, spec := range []DownloadSpec{
+		{Preset: "720p", JobID: "low"},
+		{Preset: "best", JobID: "high"},
+		{Preset: "best", JobID: "retry"},
+		{Preset: "audio", JobID: "audio"},
+	} {
+		args := y.DownloadArgs(spec)
+		i := slices.Index(args, "-o")
+		if i < 0 {
+			t.Fatal("missing output template")
+		}
+		output := args[i+1]
+		if outputs[output] || output == "%(extractor_key)s/%(title).150B [%(id)s].%(ext)s" {
+			t.Fatalf("output collision: %s", output)
+		}
+		outputs[output] = true
+		if !strings.Contains(output, "/"+spec.Preset+"/"+spec.JobID+"/") {
+			t.Fatal(output)
+		}
+	}
+}
+
 func TestCollect(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, "Youtube")

@@ -27,8 +27,10 @@ import (
 	"github.com/openplayx/mcp-yt-dlp/src/internal/media"
 )
 
-// Outtmpl is the output template, relative to the download root.
-const Outtmpl = "%(extractor_key)s/%(title).150B [%(id)s].%(ext)s"
+// OutputTemplate isolates presets, including sidecars, from legacy outputs.
+func OutputTemplate(preset, jobID string) string {
+	return "%(extractor_key)s/" + preset + "/" + jobID + "/%(title).150B [%(id)s].%(ext)s"
+}
 
 // Error is a yt-dlp failure with a service error code (unsupported_url,
 // upstream_timeout or extraction_failed).
@@ -48,6 +50,7 @@ func (a *Abort) Error() string { return a.Code + ": " + a.Message }
 type DownloadSpec struct {
 	URL       string
 	Preset    string
+	JobID     string
 	Subtitles []string
 	Home      string
 	Temp      string
@@ -178,7 +181,7 @@ func (y *YtDlp) DownloadArgs(spec DownloadSpec) []string {
 		"--progress-template", "postprocess:"+tagPost+"%(progress.postprocessor)s %(progress.status)s",
 		"--no-simulate", "--print", "after_move:"+tagFile+"%(filepath)s",
 		"-f", p.Format, "--merge-output-format", "mp4/mkv",
-		"-o", Outtmpl, "-P", "home:"+spec.Home, "-P", "temp:"+spec.Temp,
+		"-o", OutputTemplate(p.Key, spec.JobID), "-P", "home:"+spec.Home, "-P", "temp:"+spec.Temp,
 		// Belt and braces: playlists are rejected before queueing.
 		"--playlist-items", "1",
 	)

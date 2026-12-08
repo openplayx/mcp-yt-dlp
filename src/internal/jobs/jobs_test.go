@@ -3,6 +3,8 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/openplayx/mcp-yt-dlp/src/internal/config"
@@ -146,6 +148,34 @@ func TestMultiStreamSizeLimit(t *testing.T) {
 			if !errors.As(err, &abort) || abort.Code != "too_large" {
 				t.Fatalf("aggregate limit not enforced: %v", err)
 			}
+		}
+	}
+}
+
+func TestReusableRequiresQualitySpecificIntactFiles(t *testing.T) {
+	m := &Manager{Root: t.TempDir()}
+	j := &Job{ID: "job", Preset: "best", State: "completed"}
+	for _, tc := range []struct {
+		path string
+		size int64
+		want bool
+	}{
+		{"Youtube/clip.mp4", 4, false}, // Legacy output cannot prove quality.
+		{"Youtube/720p/job/clip.mp4", 4, false},
+		{"Youtube/best/other/clip.mp4", 4, false},
+		{"Youtube/best/job/clip.mp4", 5, false},
+		{"Youtube/best/job/clip.mp4", 4, true},
+	} {
+		full := filepath.Join(m.Root, tc.path)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("data"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		j.Files = []File{{Path: tc.path, Bytes: tc.size}}
+		if got := m.reusable(j); got != tc.want {
+			t.Errorf("%s: reusable=%v", tc.path, got)
 		}
 	}
 }

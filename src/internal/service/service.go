@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"time"
 
 	"github.com/openplayx/mcp-yt-dlp/src/internal/apierr"
@@ -130,13 +131,6 @@ func (s *Service) Start(ctx context.Context, principal, url, preset string, subt
 	if len(subtitles) > l.MaxSubtitleLanguages {
 		return nil, apierr.InvalidRequest(fmt.Sprintf("At most %d subtitle languages.", l.MaxSubtitleLanguages))
 	}
-	if existing := s.Jobs.FindActive(url, preset); existing != nil {
-		return ojson.New("created", false, "job", existing), nil
-	}
-	free := s.Jobs.FreeBytes()
-	if free < l.MinFreeBytes {
-		return nil, apierr.InsufficientSpace(free, l.MinFreeBytes)
-	}
 	info, aerr := s.probe(ctx, url)
 	if aerr != nil {
 		return nil, aerr
@@ -157,6 +151,29 @@ func (s *Service) Start(ctx context.Context, principal, url, preset string, subt
 	if d, ok := media.Num(info, "duration"); ok && d > float64(l.MaxDurationSeconds) {
 		return nil, apierr.TooLong(int64(d), l.MaxDurationSeconds)
 	}
+	target := url
+	if w := strPtr(info["webpage_url"]); w != nil {
+		target = *w
+	}
+	extractor := strPtr(info["extractor_key"])
+	if extractor == nil {
+		extractor = strPtr(info["extractor"])
+	}
+	// yt-dlp resolves share links to a canonical page. Use the extracted video
+	// ID for YouTube so tracking parameters and alternate link forms cannot
+	// create separate tasks for the same video.
+	if extractor != nil && *extractor == "Youtube" {
+		if id := strPtr(info["id"]); id != nil {
+			target = "https://www.youtube.com/watch?v=" + neturl.QueryEscape(*id)
+		}
+	}
+	if existing := s.Jobs.FindReusable(target, preset, subtitles); existing != nil {
+		return ojson.New("created", false, "job", existing), nil
+	}
+	free := s.Jobs.FreeBytes()
+	if free < l.MinFreeBytes {
+		return nil, apierr.InsufficientSpace(free, l.MinFreeBytes)
+	}
 	p, _ := media.Lookup(preset)
 	est, hasEst := media.EstimateBytes(info, p)
 	var estPtr *int64
@@ -169,22 +186,14 @@ func (s *Service) Start(ctx context.Context, principal, url, preset string, subt
 		}
 		estPtr = &est
 	}
-	target := url
-	if w := strPtr(info["webpage_url"]); w != nil {
-		target = *w
-	}
-	extractor := strPtr(info["extractor_key"])
-	if extractor == nil {
-		extractor = strPtr(info["extractor"])
-	}
-	job, aerr := s.Jobs.Submit(jobs.Submission{
+	job, created, aerr := s.Jobs.Submit(jobs.Submission{
 		Principal: principal, URL: target, Preset: preset, Subtitles: subtitles,
 		Title: strPtr(info["title"]), Extractor: extractor, EstimatedBytes: estPtr,
 	})
 	if aerr != nil {
 		return nil, aerr
 	}
-	return ojson.New("created", true, "job", job), nil
+	return ojson.New("created", created, "job", job), nil
 }
 
 func (s *Service) Get(id string) (*ojson.Object, *apierr.Error) { return s.Jobs.Get(id) }

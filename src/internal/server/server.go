@@ -298,8 +298,8 @@ var tools = []tool{
 		name: "start_download", title: "Download video to server", scope: "download", notIdempotent: true,
 		description: "Queues a download of one video to the server and returns a job " +
 			"(job_id, state). Checks size, duration and free space first. If the " +
-			"same URL and preset is already queued or running, returns that job " +
-			"instead. Poll get_download for progress and the resulting files.",
+			"same canonical video, preset and subtitles are queued, running, or completed with available quality-specific files, returns that job " +
+			"instead (created=false). Different presets use separate output directories. Poll get_download for progress and the resulting files.",
 		schema: object(ojson.New(
 			"url", urlProp,
 			"preset", ojson.New("type", "string", "enum", media.PresetKeys(), "default", media.DefaultPreset,
